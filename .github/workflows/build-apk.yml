@@ -29,24 +29,42 @@ jobs:
       - name: Extract Android Project
         run: |
           ZIP_FILE=$(find . -maxdepth 2 -iname '*.zip' -print -quit)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ZIP file not found!"
-            exit 1
-          fi
-
+          test -n "$ZIP_FILE" || { echo "ZIP not found"; exit 1; }
           mkdir extracted
           unzip "$ZIP_FILE" -d extracted
-
-          SETTINGS_FILE=$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
-
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "Gradle settings file not found!"
-            exit 1
-          fi
-
-          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          SETTINGS=$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
+          test -n "$SETTINGS" || { echo "Settings not found"; exit 1; }
+          PROJECT_DIR=$(dirname "$SETTINGS")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Fix Java Version
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["PROJECT_DIR"])
+          gradle_file = root / "app" / "build.gradle"
+
+          if not gradle_file.exists():
+              raise SystemExit("app/build.gradle not found")
+
+          text = gradle_file.read_text()
+
+          block = """
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          """
+
+          if "android {" not in text:
+              raise SystemExit("android block not found")
+
+          text = text.replace("android {", "android {\n" + block, 1)
+          gradle_file.write_text(text)
+          print("Java compatibility set to 17")
+          PY
 
       - name: Build APK
         run: gradle -p "$PROJECT_DIR" assembleDebug
